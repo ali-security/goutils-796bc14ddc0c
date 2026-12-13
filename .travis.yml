@@ -4,10 +4,29 @@ go:
   - 1.6
   - 1.7
   - 1.8
-  - tip
+  - 1.11.x
+
+# Travis's Go setup installs versions via golang.org/dl, which has no go1.6/go1.7;
+# fall back to the official tarball when the requested version is not active.
+before_install:
+  - |
+    if ! go version 2>/dev/null | grep -qE "go${TRAVIS_GO_VERSION%.x}([. ]|$)"; then
+      mkdir -p "$HOME/manual-go"
+      curl -sSfL "https://dl.google.com/go/go${TRAVIS_GO_VERSION}.linux-amd64.tar.gz" | tar -C "$HOME/manual-go" -xz
+      export GOROOT="$HOME/manual-go/go"
+      export PATH="$GOROOT/bin:$PATH"
+    fi
+
+# No third-party imports; the checkout sits outside GOPATH, where the default
+# `go get -t ./...` install step fails on pre-module Go. Mirror appveyor.yml.
+install:
+  - go version
+  - go env
 
 script:
-  - go test -v
+  - bash -c 'set -o pipefail; go test -v 2>&1 | tee /tmp/gotest.log'
+  - |
+    echo "TEST SUMMARY: $(grep -c -- '--- PASS' /tmp/gotest.log) passed, $(grep -c -- '--- FAIL' /tmp/gotest.log) failed, $(grep -c -- '--- SKIP' /tmp/gotest.log) skipped"
 
 notifications:
   webhooks:

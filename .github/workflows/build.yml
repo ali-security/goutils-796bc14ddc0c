@@ -1,0 +1,70 @@
+# Build-and-pack only: the test suite runs on Travis (.travis.yml).
+name: build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache-dependency-path: src/.github/workflows/build.yml
+
+      # Produce the module zip first, from the clean checkout, with Go's own
+      # golang.org/x/mod/zip.CreateFromDir (the proxy's inclusion rules).
+      - name: Pack module zip
+        run: |
+          mkdir -p "$RUNNER_TEMP/packer" "$RUNNER_TEMP/build_output"
+          cd "$RUNNER_TEMP/packer"
+          cat > main.go <<'GO'
+          package main
+
+          import (
+          	"log"
+          	"os"
+
+          	"golang.org/x/mod/module"
+          	"golang.org/x/mod/zip"
+          )
+
+          func main() {
+          	m := module.Version{Path: os.Args[1], Version: os.Args[2]}
+          	f, err := os.Create(os.Args[4])
+          	if err != nil {
+          		log.Fatal(err)
+          	}
+          	defer f.Close()
+          	if err := zip.CreateFromDir(f, m, os.Args[3]); err != nil {
+          		log.Fatal(err)
+          	}
+          	log.Printf("created module zip: %s", os.Args[4])
+          }
+          GO
+          go mod init example.com/packer
+          go get golang.org/x/mod@v0.17.0
+          # Zip a staged copy without this build-only workflow, which is not part
+          # of the published module.
+          cp -a "$GITHUB_WORKSPACE/src" "$RUNNER_TEMP/stage"
+          rm "$RUNNER_TEMP/stage/.github/workflows/build.yml"
+          go run . github.com/Masterminds/goutils v1.1.0 "$RUNNER_TEMP/stage" "$RUNNER_TEMP/build_output/v1.1.0.zip"
+          unzip -l "$RUNNER_TEMP/build_output/v1.1.0.zip"
+
+      - name: Build
+        working-directory: src
+        env:
+          GO111MODULE: 'off'
+        run: go build -v .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-module-zip
+          path: ${{ runner.temp }}/build_output/v1.1.0.zip
+          if-no-files-found: error
